@@ -384,6 +384,8 @@ config.keys = {
     }},
     -- Background image picker (wallpapers in background/, or any path)
     { mods = "LEADER", key = "o", action = wezterm.action_callback(background_picker) },
+    -- New tab in WSL Ubuntu (WezTerm's built-in WSL domain; opens in the Linux home dir)
+    { mods = "LEADER", key = "u", action = act.SpawnTab { DomainName = "WSL:Ubuntu-24.04" } },
 }
 -- Tabs 1-9
 for i = 1, 9 do

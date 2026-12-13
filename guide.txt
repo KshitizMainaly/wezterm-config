@@ -15,6 +15,7 @@ Tabs
   Leader + 1..9       jump to tab
   Leader + t          tab navigator
   Leader + r          rename tab
+  Leader + u          new tab in WSL Ubuntu
 
 Workspaces
   Leader + a          create / switch to named workspace
@@ -22,6 +23,7 @@ Workspaces
 
 Other
   Leader + T          theme picker (press / to filter; applies to all windows)
+  Leader + o          wallpaper picker (images in background/; Leader+T removes it)
   Leader + [          copy mode (vim keys, v to select, y to yank)
   Leader + p          command palette
   Ctrl+Shift + C / V  copy / paste
