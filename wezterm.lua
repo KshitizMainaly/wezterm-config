@@ -109,8 +109,9 @@ config.allow_win32_input_mode = true
 config.send_composed_key_when_left_alt_is_pressed = false
 config.send_composed_key_when_right_alt_is_pressed = false
 
--- Disable hyperlink scanning
-config.hyperlink_rules = {}
+-- Clickable URLs (Ctrl+click). Rules only run on lines as they are drawn, and the
+-- result is cached per line, so the cost is negligible.
+config.hyperlink_rules = wezterm.default_hyperlink_rules()
 
 -- =========================
 -- Window & Appearance
