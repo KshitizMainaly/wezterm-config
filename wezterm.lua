@@ -164,6 +164,86 @@ config.colors = {
 }
 
 -- =========================
+-- Background image (Leader+o lists the wallpapers in background/; picking a theme
+-- with Leader+T removes it). background.txt = path of a screen-sized copy in
+-- .bg-cache/ (made once with ImageMagick) + the original, so WezTerm never decodes
+-- a 24-megapixel photo (~100 MB) on each reload.
+-- =========================
+local BG_FILE = wezterm.config_dir .. "/background.txt"
+local BG_DIR = wezterm.config_dir .. "/background"
+local BG_CACHE = wezterm.config_dir .. "/.bg-cache"
+local BG_DIM = 0.75  -- opacity of the theme-colored layer over the image: higher = dimmer image, more readable text
+-- No gif: animated backgrounds force constant redraws
+local IMAGE_EXT = { png = true, jpg = true, jpeg = true, webp = true, bmp = true }
+
+local function file_size(path)
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local size = f:seek("end")
+    f:close()
+    return size
+end
+
+local bg_image, bg_source = (function()
+    local f = io.open(BG_FILE, "r")
+    if not f then return nil end
+    local cached, source = f:read("*l"), f:read("*l")
+    f:close()
+    if cached and file_size(cached) then return cached, source end
+end)()
+
+if bg_image then
+    config.background = {
+        { source = { File = bg_image }, width = "Cover", height = "Cover",
+          horizontal_align = "Center", vertical_align = "Middle",
+          repeat_x = "NoRepeat", repeat_y = "NoRepeat" },
+        { source = { Color = tab[1] }, width = "100%", height = "100%", opacity = BG_DIM },
+    }
+end
+
+local function set_background(window, pane, src)
+    local name = src:match("([^/\\]+)%.%w+$"):gsub("[^%w_-]", "_")
+    local cached = BG_CACHE .. "/" .. name .. "-" .. (file_size(src) or 0) .. ".jpg"
+    if not file_size(cached) then
+        -- Fails harmlessly once the folder exists; cmd's mkdir needs backslashes
+        wezterm.run_child_process({ "cmd.exe", "/c", "mkdir", (BG_CACHE:gsub("/", "\\")) })
+        -- Cover-crop to the 1920x1080 panel: ~8 MB decoded instead of up to ~120 MB
+        local ok = wezterm.run_child_process({ "magick", src, "-resize", "1920x1080^",
+            "-gravity", "center", "-extent", "1920x1080", "-quality", "90", cached })
+        if not ok then cached = src end  -- no ImageMagick: use the original
+    end
+    local f = io.open(BG_FILE, "w")
+    if f then f:write(cached .. "\n" .. src); f:close() end
+    window:perform_action(act.ReloadConfiguration, pane)
+end
+
+-- Built when Leader+o is pressed, so the folder is only read then (zero startup cost)
+local function background_picker(window, pane)
+    local choices = {}
+    if bg_image then table.insert(choices, { id = "__none__", label = "✕ Remove background (back to plain theme)" }) end
+    local ok, files = pcall(wezterm.read_dir, BG_DIR)
+    for _, path in ipairs(ok and files or {}) do
+        if IMAGE_EXT[(path:match("%.(%w+)$") or ""):lower()] then
+            local mark = path == bg_source and "  ● current" or ""
+            table.insert(choices, { id = path, label = path:match("[^/\\]+$") .. mark })
+        end
+    end
+    window:perform_action(act.InputSelector {
+        title = "Background Image  (press / to filter)",
+        choices = choices,
+        action = wezterm.action_callback(function(win, p, id)
+            if not id then return end
+            if id == "__none__" then
+                os.remove(BG_FILE)
+                win:perform_action(act.ReloadConfiguration, p)
+            else
+                set_background(win, p, id)
+            end
+        end),
+    }, pane)
+end
+
+-- =========================
 -- Theme picker list ({ name, hint }; a single entry is a section header)
 -- =========================
 local THEMES = {
@@ -298,9 +378,12 @@ config.keys = {
             local colors = tab_colors_for(id)
             if not colors then return end
             save_theme(id, colors)
+            os.remove(BG_FILE)  -- picking a theme also drops any background image
             window:perform_action(act.ReloadConfiguration, pane)
         end),
     }},
+    -- Background image picker (wallpapers in background/, or any path)
+    { mods = "LEADER", key = "o", action = wezterm.action_callback(background_picker) },
 }
 -- Tabs 1-9
 for i = 1, 9 do
