@@ -3,24 +3,61 @@ local act = wezterm.action
 local config = wezterm.config_builder()
 
 -- =========================
--- Theme persistence (minimal — one file read at startup)
+-- Theme persistence
+-- theme.txt: line 1 = scheme name, lines 2-6 = cached tab bar colors
+-- (bar bg, active bg, active fg, inactive bg, inactive fg).
+-- Colors are derived once when a theme is picked, so normal startup never
+-- loads the ~1100-entry builtin scheme table (~60ms).
 -- =========================
 local THEME_FILE = wezterm.config_dir .. "/theme.txt"
-local function read_saved_theme()
-    local f = io.open(THEME_FILE, "r")
-    if f then
-        local theme = f:read("*a")
-        if theme then theme = theme:gsub("%s+$", "") end
-        f:close()
-        if theme and #theme > 0 then return theme end
+local DEFAULT_THEME = "rose-pine-moon"
+
+local function hex(c)
+    local r, g, b = c:srgba_u8()
+    return string.format("#%02x%02x%02x", r, g, b)
+end
+
+-- Derive tab bar colors from a scheme so the bar matches every theme (light or dark)
+local function tab_colors_for(name)
+    local s = wezterm.color.get_builtin_schemes()[name]
+    if not s then return nil end
+    local bg = wezterm.color.parse(s.background)
+    local _, _, lightness = bg:hsla()
+    local raised = lightness < 0.5 and bg:lighten(0.12) or bg:darken(0.12)
+    -- First accent that is readable against the background
+    local accent = s.foreground
+    for _, c in ipairs({ s.ansi[5], s.brights[5], s.ansi[6], s.ansi[3] }) do
+        if c and wezterm.color.parse(c):contrast_ratio(bg) >= 3 then accent = c; break end
     end
-    return nil
+    return { hex(bg), hex(wezterm.color.parse(accent)), hex(bg), hex(raised), hex(wezterm.color.parse(s.foreground)) }
 end
-local function save_theme(name)
+
+local function read_theme()
+    local f = io.open(THEME_FILE, "r")
+    if not f then return {} end
+    local lines = {}
+    for line in f:lines() do
+        line = line:gsub("%s+$", "")
+        if #line > 0 then lines[#lines + 1] = line end
+    end
+    f:close()
+    return lines
+end
+
+local function save_theme(name, colors)
     local f = io.open(THEME_FILE, "w")
-    if f then f:write(name); f:close() end
+    if f then f:write(table.concat({ name, table.unpack(colors) }, "\n")); f:close() end
 end
-local saved_theme = read_saved_theme()
+
+local saved = read_theme()
+local theme = saved[1] or DEFAULT_THEME
+local tab = #saved >= 6 and { table.unpack(saved, 2, 6) } or nil
+if not tab then
+    -- One-time migration (old single-line theme.txt or first run)
+    tab = tab_colors_for(theme)
+    if tab then save_theme(theme, tab) end
+end
+tab = tab or { "#1e1e2e", "#cba6f7", "#1e1e2e", "#585b70", "#cdd6f4" }
 
 -- =========================
 -- Clean Tab Titles (Microsecond fast, no lag)
@@ -40,29 +77,26 @@ wezterm.on("format-tab-title", function(tab, tabs, panes, config, hover, max_wid
 
     -- Keep it short to prevent layout recalculations
     if #title > 20 then title = title:sub(1, 19) .. "…" end
-    
+
     -- Show index + title
     return { { Text = string.format(" %d: %s ", tab.tab_index + 1, title) } }
 end)
 
 -- =========================
--- Performance & Rendering (tuned for Neovim)
+-- Performance & Rendering
 -- =========================
 config.front_end = "WebGpu"
-config.webgpu_power_preference = "HighPerformance"
-config.max_fps = 120
+-- Nitro AN515-44 has no MUX: the panel is wired to the Radeon iGPU, so rendering on
+-- the GTX 1650 adds a PCIe copy per frame and keeps the dGPU awake (battery drain).
+config.webgpu_power_preference = "LowPower"
+config.max_fps = 60                     -- built-in panel is 60 Hz; frames above that are wasted
 config.animation_fps = 1                -- minimum allowed; essentially disables animations
 config.cursor_blink_rate = 0             -- no blink timer
 config.scrollback_lines = 3500          -- neovim manages its own buffer; keep this lean
 config.enable_scroll_bar = false
 config.check_for_updates = false
-config.status_update_interval = 60000   -- status bar callback fires once/min instead of default 1s
 config.use_resize_increments = true     -- prevent Neovim from aggressively redrawing on smooth window resizes
 config.notification_handling = "NeverShow"   -- completely disable all desktop notifications directly in WezTerm
-
--- Maximize throughput
-config.mux_output_parser_coalesce_delay_ms = 0
-config.mux_output_parser_buffer_size = 100000
 
 -- Text rendering: fastest path
 config.harfbuzz_features = { 'calt=0', 'clig=0', 'liga=0' }  -- no ligature shaping
@@ -75,7 +109,7 @@ config.allow_win32_input_mode = true
 config.send_composed_key_when_left_alt_is_pressed = false
 config.send_composed_key_when_right_alt_is_pressed = false
 
--- Disable hyperlink scanning (regex runs on EVERY line of terminal output)
+-- Disable hyperlink scanning
 config.hyperlink_rules = {}
 
 -- =========================
@@ -85,17 +119,14 @@ config.window_decorations = "RESIZE"
 config.default_prog = { "nu" }
 config.font = wezterm.font("Monoid Nerd Font")   -- single font = no fallback chain lookup
 config.font_size = 12
-config.color_scheme = saved_theme or "rose-pine-moon"
+config.color_scheme = theme
+-- Brighten any text that is too faint for its background (dim/gray text from TUIs
+-- like agy, white-on-light in light themes). Applied at draw time, no Lua cost.
+config.text_min_contrast_ratio = 3.0
 config.window_padding = { left = 8, right = 8, top = 8, bottom = 8 }
 config.inactive_pane_hsb = {
     saturation = 0.9,
     brightness = 0.7,
-}
-config.window_frame = {
-    inactive_titlebar_bg = "#1e1e2e",
-    active_titlebar_bg = "#1e1e2e",
-    inactive_titlebar_fg = "#cdd6f4",
-    active_titlebar_fg = "#cdd6f4",
 }
 config.hide_tab_bar_if_only_one_tab = false  -- prevent jarring reflow when 1→2 tabs
 config.tab_bar_at_bottom = true
@@ -118,16 +149,70 @@ config.default_cursor_style = "SteadyBar"
 config.force_reverse_video_cursor = true
 
 -- =========================
--- Tab Bar Colors
+-- Tab Bar Colors (follow the active theme)
 -- =========================
 config.colors = {
     tab_bar = {
-        background = "#1e1e2e",
-        active_tab = { bg_color = "#cba6f7", fg_color = "#1e1e2e" },
-        inactive_tab = { bg_color = "#585b70", fg_color = "#cdd6f4" },
-        inactive_tab_hover = { bg_color = "#6c7086", fg_color = "#cdd6f4" },
+        background = tab[1],
+        active_tab = { bg_color = tab[2], fg_color = tab[3] },
+        inactive_tab = { bg_color = tab[4], fg_color = tab[5] },
+        inactive_tab_hover = { bg_color = tab[4], fg_color = tab[2] },
+        new_tab = { bg_color = tab[1], fg_color = tab[5] },
+        new_tab_hover = { bg_color = tab[4], fg_color = tab[2] },
     },
 }
+
+-- =========================
+-- Theme picker list ({ name, hint }; a single entry is a section header)
+-- =========================
+local THEMES = {
+    { "─── Light ───" },
+    { "Catppuccin Latte", "white/beige" },
+    { "Solarized Light (Gogh)", "yellow/beige" },
+    { "Gruvbox light, medium (base16)", "warm beige" },
+    { "One Light (Gogh)", "white/gray" },
+    { "Github (Gogh)", "pure white" },
+    { "Tokyo Night Light (Gogh)", "blueish white" },
+    { "Rosé Pine Dawn (Gogh)", "warm rose/beige" },
+    { "Everforest Light (Gogh)", "light green" },
+    { "flexoki-light", "warm paper" },
+    { "Ayu Light (Gogh)", "white/orange" },
+    { "iceberg-light", "cool blue/white" },
+    { "─── Dark ───" },
+    { "Catppuccin Mocha", "dark gray/purple" },
+    { "Catppuccin Macchiato", "medium gray" },
+    { "Tokyo Night", "dark blue" },
+    { "Dracula", "dark purple" },
+    { "Gruvbox Dark (Gogh)", "warm brown/red" },
+    { "Kanagawa (Gogh)", "dark blue/red" },
+    { "Everforest Dark (Gogh)", "deep green" },
+    { "Nord (Gogh)", "frost blue" },
+    { "OneHalfDark", "dark gray" },
+    { "Night Owl (Gogh)", "deep blue" },
+    { "rose-pine-moon", "dark rose/plum" },
+    { "Espresso (Gogh)", "dark brown" },
+    { "Ayu Mirage (Gogh)", "dark blue/orange" },
+    { "Solarized Dark (Gogh)", "dark teal" },
+    { "Snazzy", "dark gray/cyan" },
+    { "─── Vibrant / Colored ───" },
+    { "cyberpunk", "neon pink/purple" },
+    { "SynthWave (Gogh)", "deep purple/neon" },
+    { "Matrix (terminal.sexy)", "hacker green" },
+    { "Red Alert", "intense dark red" },
+    { "Firewatch", "warm orange/red" },
+    { "Cobalt2", "deep ocean blue/yellow" },
+    { "Outrun Dark (base16)", "retrowave purple" },
+    { "SeaShells", "deep sea blue" },
+}
+local theme_choices = {}
+for _, t in ipairs(THEMES) do
+    if t[2] then
+        local mark = t[1] == theme and "  ● current" or ""
+        table.insert(theme_choices, { id = t[1], label = t[1] .. "  ·  " .. t[2] .. mark })
+    else
+        table.insert(theme_choices, { id = "__sep__", label = t[1] })
+    end
+end
 
 -- =========================
 -- Leader Key
@@ -141,6 +226,7 @@ config.keys = {
     -- Panes
     { mods = "LEADER",       key = "s",  action = act.PaneSelect { mode = "SwapWithActive" } },
     { mods = "LEADER",       key = "x",  action = act.CloseCurrentPane { confirm = false } },
+    { mods = "LEADER",       key = "z",  action = act.TogglePaneZoomState },
     { mods = "LEADER",       key = "\\", action = act.SplitHorizontal { domain = "DefaultDomain" } },
     { mods = "LEADER",       key = "-",  action = act.SplitVertical { domain = "DefaultDomain" } },
     { mods = "LEADER",       key = "h",  action = act.ActivatePaneDirection("Left") },
@@ -166,9 +252,10 @@ config.keys = {
         end),
     }},
     { mods = "LEADER",       key = "w",  action = act.ShowLauncherArgs { flags = "WORKSPACES" } },
-    -- Clipboard
+    -- Clipboard / scrollback
     { mods = "CTRL|SHIFT",   key = "C",  action = act.CopyTo("Clipboard") },
     { mods = "CTRL|SHIFT",   key = "V",  action = act.PasteFrom("Clipboard") },
+    { mods = "LEADER",       key = "[",  action = act.ActivateCopyMode },
     -- Misc
     { mods = "LEADER",       key = "p",  action = act.ActivateCommandPalette },
     { mods = "CTRL|SHIFT",   key = "R",  action = act.ReloadConfiguration },
@@ -180,54 +267,17 @@ config.keys = {
             if line then window:active_tab():set_title(line) end
         end),
     }},
-    -- Theme picker
+    -- Theme picker (press / to filter). Saves to theme.txt and reloads, so every
+    -- window — and the tab bar — switches together.
     { mods = "LEADER", key = "T", action = act.InputSelector {
         title = "Theme Picker",
-        choices = {
-            { label = "─── Light ───", id = "__sep__" },
-            { id = "Catppuccin Latte", label = "Catppuccin Latte (White/Beige)" },
-            { id = "Solarized Light (Gogh)", label = "Solarized Light (Gogh) (Yellow/Beige)" },
-            { id = "Gruvbox light, medium (base16)", label = "Gruvbox light, medium (base16) (Warm Beige)" },
-            { id = "One Light (Gogh)", label = "One Light (Gogh) (White/Gray)" },
-            { id = "Github (Gogh)", label = "Github (Gogh) (Pure White)" },
-            { id = "Tokyo Night Light (Gogh)", label = "Tokyo Night Light (Gogh) (Blueish White)" },
-            { id = "Rosé Pine Dawn (Gogh)", label = "Rosé Pine Dawn (Gogh) (Warm Rose/Beige)" },
-            { id = "Everforest Light (Gogh)", label = "Everforest Light (Gogh) (Light Green)" },
-            { id = "flexoki-light", label = "flexoki-light (Warm Paper)" },
-            { id = "Ayu Light (Gogh)", label = "Ayu Light (Gogh) (White/Orange)" },
-            { id = "iceberg-light", label = "iceberg-light (Cool Blue/White)" },
-            { label = "─── Dark ───", id = "__sep__" },
-            { id = "Catppuccin Mocha", label = "Catppuccin Mocha (Dark Gray/Purple)" },
-            { id = "Catppuccin Macchiato", label = "Catppuccin Macchiato (Medium Gray)" },
-            { id = "Tokyo Night", label = "Tokyo Night (Dark Blue)" },
-            { id = "Dracula", label = "Dracula (Dark Purple)" },
-            { id = "Gruvbox Dark (Gogh)", label = "Gruvbox Dark (Gogh) (Warm Brown/Red)" },
-            { id = "Kanagawa (Gogh)", label = "Kanagawa (Gogh) (Dark Blue/Red)" },
-            { id = "Everforest Dark (Gogh)", label = "Everforest Dark (Gogh) (Deep Green)" },
-            { id = "Nord (Gogh)", label = "Nord (Gogh) (Frost Blue)" },
-            { id = "One Dark (Gogh)", label = "One Dark (Gogh) (Dark Gray)" },
-            { id = "Night Owl (Gogh)", label = "Night Owl (Gogh) (Deep Blue)" },
-            { id = "rose-pine-moon", label = "rose-pine-moon (Dark Rose/Plum)" },
-            { id = "Espresso (Gogh)", label = "Espresso (Gogh) (Dark Brown)" },
-            { id = "Ayu Mirage (Gogh)", label = "Ayu Mirage (Gogh) (Dark Blue/Orange)" },
-            { id = "Solarized Dark (Gogh)", label = "Solarized Dark (Gogh) (Dark Teal)" },
-            { id = "Snazzy", label = "Snazzy (Dark Gray/Cyan)" },
-            { label = "─── Vibrant / Colored ───", id = "__sep__" },
-            { id = "Cyberpunk", label = "Cyberpunk (Neon Pink/Purple)" },
-            { id = "SynthWave '84", label = "SynthWave '84 (Deep Purple/Neon)" },
-            { id = "Matrix", label = "Matrix (Pure Hacker Green)" },
-            { id = "Red Alert", label = "Red Alert (Intense Dark Red)" },
-            { id = "Firewatch", label = "Firewatch (Warm Orange/Red)" },
-            { id = "Cobalt2", label = "Cobalt2 (Deep Ocean Blue/Yellow)" },
-            { id = "Outrun Night", label = "Outrun Night (Retrowave Purple)" },
-            { id = "SeaShells", label = "SeaShells (Deep Sea Blue)" },
-        },
-        action = wezterm.action_callback(function(window, pane, id, label)
+        choices = theme_choices,
+        action = wezterm.action_callback(function(window, pane, id)
             if not id or id == "__sep__" then return end
-            local overrides = window:get_config_overrides() or {}
-            overrides.color_scheme = id
-            window:set_config_overrides(overrides)
-            save_theme(id)
+            local colors = tab_colors_for(id)
+            if not colors then return end
+            save_theme(id, colors)
+            window:perform_action(act.ReloadConfiguration, pane)
         end),
     }},
 }
