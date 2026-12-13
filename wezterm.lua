@@ -203,14 +203,33 @@ local THEMES = {
     { "Cobalt2", "deep ocean blue/yellow" },
     { "Outrun Dark (base16)", "retrowave purple" },
     { "SeaShells", "deep sea blue" },
+    { "─── Crazy ───" },
+    { "Unikitty", "hot pink background" },
+    { "Borland", "DOS blue + yellow" },
+    { "Cyberdyne", "neon green on indigo" },
+    { "Purple Rain", "deep purple" },
+    { "Laser", "neon magenta text" },
+    { "Neon", "electric cyan" },
+    { "Homebrew", "green phosphor" },
+    { "Sugarplum", "navy + candy pink" },
+    { "Ubuntu", "aubergine" },
+    { "Fairyfloss", "pastel purple" },
+    { "Sakura", "pink blossom" },
+    { "Aurora", "amber glow" },
+    { "Synthwave Alpha (Gogh)", "synth purple" },
+    { "Vaughn", "indigo night" },
 }
-local theme_choices = {}
+-- Everything from the Vibrant header down is fair game for "surprise me"
+local WILD, in_wild = {}, false
+local theme_choices = { { id = "__random__", label = "★ Surprise me  ·  random vibrant/crazy theme" } }
 for _, t in ipairs(THEMES) do
     if t[2] then
         local mark = t[1] == theme and "  ● current" or ""
         table.insert(theme_choices, { id = t[1], label = t[1] .. "  ·  " .. t[2] .. mark })
+        if in_wild and t[1] ~= theme then table.insert(WILD, t[1]) end
     else
         table.insert(theme_choices, { id = "__sep__", label = t[1] })
+        in_wild = in_wild or t[1]:find("Vibrant") ~= nil
     end
 end
 
@@ -274,6 +293,7 @@ config.keys = {
         choices = theme_choices,
         action = wezterm.action_callback(function(window, pane, id)
             if not id or id == "__sep__" then return end
+            if id == "__random__" then id = WILD[math.random(#WILD)] end
             local colors = tab_colors_for(id)
             if not colors then return end
             save_theme(id, colors)
