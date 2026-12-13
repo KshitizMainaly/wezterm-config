@@ -92,7 +92,7 @@ config.webgpu_power_preference = "LowPower"
 config.max_fps = 60                     -- built-in panel is 60 Hz; frames above that are wasted
 config.animation_fps = 1                -- minimum allowed; essentially disables animations
 config.cursor_blink_rate = 0             -- no blink timer
-config.scrollback_lines = 3500          -- neovim manages its own buffer; keep this lean
+config.scrollback_lines = 10000         -- room for long agy sessions (Leader+e opens it in nvim); a few MB, no speed cost
 config.enable_scroll_bar = false
 config.check_for_updates = false
 config.use_resize_increments = true     -- prevent Neovim from aggressively redrawing on smooth window resizes
@@ -173,6 +173,10 @@ local BG_FILE = wezterm.config_dir .. "/background.txt"
 local BG_DIR = wezterm.config_dir .. "/background"
 local BG_CACHE = wezterm.config_dir .. "/.bg-cache"
 local BG_DIM = 0.75  -- opacity of the theme-colored layer over the image: higher = dimmer image, more readable text
+-- Glass (Windows 11 backdrop) instead of an image. GLASS_TINT = how much of the theme
+-- background covers the glass: higher = more readable text, lower = more see-through.
+local GLASS = { Mica = "soft blur of your desktop wallpaper, cheap", Acrylic = "full frost: live blur of windows behind, some GPU" }
+local GLASS_TINT = 0.5
 -- No gif: animated backgrounds force constant redraws
 local IMAGE_EXT = { png = true, jpg = true, jpeg = true, webp = true, bmp = true }
 
@@ -184,13 +188,22 @@ local function file_size(path)
     return size
 end
 
-local bg_image, bg_source = (function()
+-- background.txt: "glass:Mica" / "glass:Acrylic", or a cached image path + its original
+local bg_image, bg_source, bg_glass = (function()
     local f = io.open(BG_FILE, "r")
     if not f then return nil end
-    local cached, source = f:read("*l"), f:read("*l")
+    local first, source = f:read("*l"), f:read("*l")
     f:close()
-    if cached and file_size(cached) then return cached, source end
+    local glass = first and first:match("^glass:(%a+)$")
+    if glass and GLASS[glass] then return nil, nil, glass end
+    if first and file_size(first) then return first, source end
 end)()
+
+if bg_glass then
+    config.win32_system_backdrop = bg_glass
+    config.window_background_opacity = GLASS_TINT
+    config.win32_acrylic_accent_color = tab[1]  -- Acrylic blends this in; match the theme
+end
 
 if bg_image then
     config.background = {
@@ -220,7 +233,11 @@ end
 -- Built when Leader+o is pressed, so the folder is only read then (zero startup cost)
 local function background_picker(window, pane)
     local choices = {}
-    if bg_image then table.insert(choices, { id = "__none__", label = "✕ Remove background (back to plain theme)" }) end
+    if bg_image or bg_glass then table.insert(choices, { id = "__none__", label = "✕ Remove background (back to plain theme)" }) end
+    for _, kind in ipairs({ "Mica", "Acrylic" }) do
+        local mark = kind == bg_glass and "  ● current" or ""
+        table.insert(choices, { id = "glass:" .. kind, label = "✦ Glass: " .. kind .. "  ·  " .. GLASS[kind] .. mark })
+    end
     local ok, files = pcall(wezterm.read_dir, BG_DIR)
     for _, path in ipairs(ok and files or {}) do
         if IMAGE_EXT[(path:match("%.(%w+)$") or ""):lower()] then
@@ -235,6 +252,10 @@ local function background_picker(window, pane)
             if not id then return end
             if id == "__none__" then
                 os.remove(BG_FILE)
+                win:perform_action(act.ReloadConfiguration, p)
+            elseif id:match("^glass:") then
+                local f = io.open(BG_FILE, "w")
+                if f then f:write(id); f:close() end
                 win:perform_action(act.ReloadConfiguration, p)
             else
                 set_background(win, p, id)
@@ -320,6 +341,38 @@ end
 config.leader = { key = "Space", mods = "CTRL", timeout_milliseconds = 1000 }
 
 -- =========================
+-- Command output helpers (need the shell's OSC 133 prompt markers: nushell has them
+-- on; WSL bash sources WezTerm's shell-integration script)
+-- =========================
+-- Leader+y: copy the most recent command's output (skips the empty zone of the
+-- command line currently being typed)
+local function copy_last_output(window, pane)
+    local zones = pane:get_semantic_zones("Output")
+    for i = #zones, 1, -1 do
+        local text = pane:get_text_from_semantic_zone(zones[i])
+        if text:match("%S") then
+            window:copy_to_clipboard((text:gsub("%s+$", "")), "Clipboard")
+            return
+        end
+    end
+end
+
+-- Leader+e: open this tab's whole scrollback in nvim (new tab, jumped to the end).
+-- Always the Windows nvim (DefaultDomain), so it also works from WSL tabs.
+local function scrollback_in_nvim(window, pane)
+    local text = pane:get_lines_as_text(pane:get_dimensions().scrollback_rows)
+    local path = (os.getenv("TEMP") or wezterm.home_dir) .. "\\wezterm-scrollback.txt"
+    local f = io.open(path, "w")
+    if not f then return end
+    f:write((text:gsub("%s+$", "")))
+    f:close()
+    window:perform_action(act.SpawnCommandInNewTab {
+        domain = "DefaultDomain",
+        args = { "nvim", "+normal! G", path },
+    }, pane)
+end
+
+-- =========================
 -- Keybindings (lean — no session/mux callbacks)
 -- =========================
 config.keys = {
@@ -386,6 +439,11 @@ config.keys = {
     { mods = "LEADER", key = "o", action = wezterm.action_callback(background_picker) },
     -- New tab in WSL Ubuntu (WezTerm's built-in WSL domain; opens in the Linux home dir)
     { mods = "LEADER", key = "u", action = act.SpawnTab { DomainName = "WSL:Ubuntu-24.04" } },
+    -- Command output: jump between commands, copy the last output, scrollback in nvim
+    { mods = "ALT",    key = "UpArrow",   action = act.ScrollToPrompt(-1) },
+    { mods = "ALT",    key = "DownArrow", action = act.ScrollToPrompt(1) },
+    { mods = "LEADER", key = "y", action = wezterm.action_callback(copy_last_output) },
+    { mods = "LEADER", key = "e", action = wezterm.action_callback(scrollback_in_nvim) },
 }
 -- Tabs 1-9
 for i = 1, 9 do

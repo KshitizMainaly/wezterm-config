@@ -23,8 +23,11 @@ Workspaces
 
 Other
   Leader + T          theme picker (press / to filter; applies to all windows)
-  Leader + o          wallpaper picker (images in background/; Leader+T removes it)
+  Leader + o          background: wallpapers, Glass (Mica / Acrylic), or remove; Leader+T also removes it
   Leader + [          copy mode (vim keys, v to select, y to yank)
+  Alt + Up / Down     jump to previous / next command in the scrollback
+  Leader + y          copy the last command's output
+  Leader + e          open this tab's scrollback in nvim (new tab, at the end)
   Leader + p          command palette
   Ctrl+Shift + C / V  copy / paste
   Ctrl+Shift + R      reload config
