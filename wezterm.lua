@@ -365,6 +365,34 @@ config.leader = { key = "Space", mods = "CTRL", timeout_milliseconds = 1000 }
 -- Command output helpers (need the shell's OSC 133 prompt markers: nushell has them
 -- on; WSL bash sources WezTerm's shell-integration script)
 -- =========================
+local previous_prompt = act.CopyMode { MoveBackwardZoneOfType = "Prompt" }
+local next_prompt = act.CopyMode { MoveForwardZoneOfType = "Prompt" }
+
+local function jump_to_previous_prompt(window, pane)
+  local cursor_row = pane:get_cursor_position().y
+  local zones = pane:get_semantic_zones("Prompt")
+  local current_prompt_row
+  for i = #zones, 1, -1 do
+    local row = zones[i].start_y
+    if row <= cursor_row then
+      if not current_prompt_row then
+        current_prompt_row = row
+      elseif row < current_prompt_row then
+        window:perform_action(act.ActivateCopyMode, pane)
+        -- Wrapped input can place the shell cursor below the current prompt.
+        if current_prompt_row < cursor_row then
+          window:perform_action(previous_prompt, pane)
+        end
+        window:perform_action(act.Multiple {
+          act.CopyMode "MoveToStartOfLine",
+          previous_prompt,
+        }, pane)
+        return
+      end
+    end
+  end
+end
+
 -- Leader+y: copy the most recent command's output (skips the empty zone of the
 -- command line currently being typed)
 local function copy_last_output(window, pane)
@@ -473,11 +501,16 @@ config.keys = {
   -- New tab in WSL Ubuntu (WezTerm's built-in WSL domain; opens in the Linux home dir)
   { mods = "LEADER", key = "u",         action = act.SpawnTab { DomainName = "WSL:Ubuntu-24.04" } },
   -- Command output: jump between commands, copy the last output, scrollback in nvim
-  { mods = "ALT",    key = "UpArrow",   action = act.ScrollToPrompt(-1) },
-  { mods = "ALT",    key = "DownArrow", action = act.ScrollToPrompt(1) },
+  { mods = "ALT",    key = "UpArrow",   action = wezterm.action_callback(jump_to_previous_prompt) },
+  { mods = "ALT",    key = "DownArrow", action = next_prompt },
   { mods = "LEADER", key = "y",         action = wezterm.action_callback(copy_last_output) },
   { mods = "LEADER", key = "e",         action = wezterm.action_callback(scrollback_in_nvim) },
 }
+local copy_mode_keys = wezterm.gui.default_key_tables().copy_mode
+table.insert(copy_mode_keys, { mods = "ALT", key = "UpArrow", action = previous_prompt })
+table.insert(copy_mode_keys, { mods = "ALT", key = "DownArrow", action = next_prompt })
+config.key_tables = { copy_mode = copy_mode_keys }
+
 -- Tabs 1-9
 for i = 1, 9 do
   table.insert(config.keys, {

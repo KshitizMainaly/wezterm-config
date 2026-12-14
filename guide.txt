@@ -25,7 +25,8 @@ Other
   Leader + T          theme picker (press / to filter; applies to all windows)
   Leader + o          background: wallpapers, Glass (Mica / Acrylic), or remove; Leader+T also removes it
   Leader + [          copy mode (vim keys, v to select, y to yank)
-  Alt + Up / Down     jump to previous / next command in the scrollback
+  Alt + Up / Down     move one prompt at a time, starting with Alt + Up
+  Esc                 leave copy mode and return to the live prompt
   Leader + y          copy the last command's output
   Leader + e          open this tab's scrollback in nvim (new tab, at the end)
   Leader + p          command palette
