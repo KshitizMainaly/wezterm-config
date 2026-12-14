@@ -176,7 +176,7 @@ config.colors = {
 local BG_FILE = wezterm.config_dir .. "/background.txt"
 local BG_DIR = wezterm.config_dir .. "/background"
 local BG_CACHE = wezterm.config_dir .. "/.bg-cache"
-local BG_DIM = 0.75 -- opacity of the theme-colored layer over the image: higher = dimmer image, more readable text
+local BG_DIM = 0.84 -- opacity of the theme-colored layer over the image: higher = dimmer image, more readable text
 -- Glass (Windows 11 backdrop) instead of an image. GLASS_TINT = how much of the theme
 -- background covers the glass: higher = more readable text, lower = more see-through.
 local GLASS = {
@@ -184,7 +184,9 @@ local GLASS = {
   Acrylic =
   "full frost: live blur of windows behind, some GPU"
 }
-local GLASS_TINT = 0.5
+-- Untinted glass over a bright wallpaper turns light grey and washes out text;
+-- about half the theme color keeps it dark while the colors still glow through.
+local GLASS_TINT = { Mica = 0.5, Acrylic = 0.6 }
 -- No gif: animated backgrounds force constant redraws
 local IMAGE_EXT = { png = true, jpg = true, jpeg = true, webp = true, bmp = true }
 
@@ -208,8 +210,17 @@ local bg_image, bg_source, bg_glass = (function()
 end)()
 
 if bg_glass then
+  -- WebGpu and ANGLE (EGL) present an opaque surface on Windows, so the backdrop never
+  -- shows through; native WGL OpenGL keeps the alpha channel. Only while glass is on,
+  -- so images keep WebGpu. WezTerm must also run on the iGPU (NVIDIA Control Panel ->
+  -- Integrated graphics): Optimus drops alpha copying dGPU frames to the panel = black.
+  config.front_end = "OpenGL"
+  config.prefer_egl = false
   config.win32_system_backdrop = bg_glass
-  config.window_background_opacity = GLASS_TINT
+  config.window_background_opacity = GLASS_TINT[bg_glass]
+  -- Contrast is checked against the theme background, but the glass behind is lighter,
+  -- so ask for more headroom to keep dim TUI text readable.
+  config.text_min_contrast_ratio = 4.5
   config.win32_acrylic_accent_color = tab[1] -- Acrylic blends this in; match the theme
 end
 
